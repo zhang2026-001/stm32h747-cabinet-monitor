@@ -1,40 +1,48 @@
-# STM32H747 工业机柜监测与远程维护
+# STM32H747 工业机柜监测与远程维护终端
 
-嵌入式工程复现记录。项目由双核固件、Bootloader 和 Qt 上位机组成，覆盖温湿度与水浸采集、触控显示、Modbus、告警日志和以太网 OTA。这里提供架构说明、镜像检查和合包工具，以及可重复的本地验证记录。
+面向配电柜和工业机柜的双核嵌入式终端，提供温湿度与水浸监测、触控 HMI、Modbus RTU 接入、告警日志和以太网固件升级。仓库包含 Bootloader、CM4/CM7 应用、Qt 上位机和固件打包工具。
+
+## 系统架构
 
 ```mermaid
 flowchart LR
-    S[温湿度仪表与水浸传感器] --> M4[CM4 · RS485 与 ADC 采集]
+    S[RS485 温湿度仪表与水浸传感器] --> M4[CM4 · RS485 与 ADC 采集]
     M4 -->|OpenAMP / RPMsg| M7[CM7 · FreeRTOS 应用]
-    M7 --> HMI[LVGL 与触控显示]
+    M7 --> HMI[LVGL 触控界面]
     M7 --> Storage[FatFs 告警日志]
-    M7 <-->|USB CDC · Modbus RTU| PC[Qt 上位机]
-    M7 <-->|W5500 TCP · OTA 与日志| PC
+    M7 <-->|USB CDC / Modbus RTU| PC[Qt 上位机]
+    M7 <-->|W5500 TCP / OTA 与日志| PC
     M7 -->|写入非活动槽| AB[CM7 与 CM4 A/B 固件]
-    BL[Bootloader 与 EEPROM 元数据] -->|选槽与试启动| AB
+    BL[Bootloader / EEPROM] -->|选槽与试启动| AB
 ```
 
-## 镜像检查与合包
+- **采集与通信**　CM4 通过 RS485 轮询温湿度仪表，并采样水浸输入。采集数据经 RPMsg 送至 CM7，供 HMI 和 USB CDC Modbus 从站读取。
+- **远程维护**　Qt 上位机经 W5500 TCP 发送固件分包。固件写入非活动槽，整镜像校验通过后登记试启动。启动状态使用 EEPROM 双副本保存。
+- **显示和运行监控**　CM7 使用 LVGL、DMA2D 和 SDRAM 帧缓冲显示数据。告警日志写入 FatFs，可通过独立 TCP 通道导出。任务心跳由 IWDG 监督任务检查。
 
-工具使用 Python 3.9 或更高版本的标准库。它核对镜像容量、向量表中的初始栈指针格式，以及 Reset_Handler 是否落在对应槽内，并可生成包含绝对地址的 Intel HEX。
+## 快速开始
+
+固件使用 GNU Arm Embedded GCC 和 GNU Make。上位机使用 Qt 6、Qt Serial Port 和匹配的桌面编译器。镜像工具需要 Python 3.9 或更新版本。
 
 ```powershell
-python tools/check_images.py cm7-a=path/to/GPIO_CM7_A.bin cm7-b=path/to/GPIO_CM7_B.bin
+mingw32-make -C Bootloader/Makefile/CM7
+mingw32-make -C Bootloader/Makefile/CM4
+mingw32-make -C stm32h7-machine-controller/Makefile/CM4 all-images
+mingw32-make -C stm32h7-machine-controller/Makefile/CM7 all-slots
 ```
 
-合包需提供 `cm7-boot`、`cm7-a`、`cm4-stub` 和 `cm4-a`，两核的 B 槽可按需加入。两个 CM4 stub 入口同址，每份合包选择一个。输出是静态 Flash 镜像，板卡启动选项和 EEPROM 初始状态由实际部署流程确认。
+完整的 [构建与固件镜像指南](docs/verification.md) 包含 Qt 构建命令、Flash 分区、镜像检查和两核合包示例。
 
-| 镜像 | Flash 起始地址 | 容量 |
-| --- | ---: | ---: |
-| CM7 Bootloader | `0x08000000` | 128 KiB |
-| CM7 A | `0x08020000` | 384 KiB |
-| CM7 B | `0x080A0000` | 384 KiB |
-| CM4 stub | `0x08100000` | 128 KiB |
-| CM4 A | `0x08120000` | 384 KiB |
-| CM4 B | `0x081A0000` | 384 KiB |
+## 目录
 
-[查看构建命令、镜像地址和验证结果](docs/verification.md)
+| 目录 | 内容 |
+| --- | --- |
+| [`Bootloader`](Bootloader/) | CM7 启动、CM4 启动入口、EEPROM 元数据和跳转逻辑 |
+| [`stm32h7-machine-controller`](stm32h7-machine-controller/) | CM4 与 CM7 应用、BSP、外设驱动和中间件 |
+| [`OTA`](OTA/) | Qt 上位机、网络与串口通信、升级和日志页面 |
+| [`tools`](tools/) | BIN 分区检查和 Intel HEX 合包 |
+| [`tests`](tests/) | 固件镜像逻辑测试，运行 `python -m unittest discover -s tests` |
 
-## 项目来源
+## 许可证
 
-固件与上位机参考 STM32H747 工业控制仪表配套工程。公开内容为本次整理的架构、离线工具及复编记录。配套源码、教程和固件产物由原提供方分发。
+组件使用各自的许可证。随代码分发的版权声明及许可文件见 [许可证索引](LICENSES.md)。
